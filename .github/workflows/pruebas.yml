@@ -1,0 +1,36 @@
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Java 21 y caché Maven
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Pruebas y cobertura mínima
+        run: mvn -B clean test
+      - name: Resumen de cobertura
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import csv
+          t = {}
+          for fila in csv.DictReader(open('target/site/jacoco/jacoco.csv')):
+              for k in ('LINE', 'BRANCH', 'METHOD'):
+                  for e in ('MISSED', 'COVERED'):
+                      t[k + e] = t.get(k + e, 0) + int(fila[k + '_' + e])
+          print('### Cobertura de código')
+          for k, n in (('LINE', 'Líneas'), ('BRANCH', 'Ramas'), ('METHOD', 'Métodos')):
+              print(f"- {n}: {100 * t[k + 'COVERED'] / (t[k + 'COVERED'] + t[k + 'MISSED']):.1f} %")
+          PY

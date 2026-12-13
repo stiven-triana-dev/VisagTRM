@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: visagtrm
+server:
+  address: ${BIND_ADDRESS:127.0.0.1}
+  port: ${PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+trm:
+  url: ${TRM_URL:https://www.datos.gov.co/resource/32sa-8pi3.json}
+  tiempo-conexion: 5s
+  tiempo-respuesta: 10s
+  intentos: 3
+  espera-inicial: 1s
