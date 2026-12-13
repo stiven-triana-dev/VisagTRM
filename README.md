@@ -79,7 +79,7 @@ mvn clean test
 - **Variación (3).** Cuánto subió o bajó en pesos y en porcentaje.
 - **Estado (1).** `GET /api/estado` responde `ok`.
 
-**Cobertura (medida con JaCoCo el 13 de diciembre de 2026): 96,2 % de las líneas, 94,1 % de las ramas y 90,6 % de los métodos.** Si baja de 93 %, 90 % u 85 %, `mvn test` falla.
+**Cobertura (medida con JaCoCo en GitHub Actions el 13 de diciembre de 2026): 96,2 % de las líneas, 94,1 % de las ramas y 87,5 % de los métodos.** Si baja de 93 %, 90 % u 85 %, `mvn test` falla.
 
 Para saber si las pruebas sirven de verdad, rompí a propósito dos reglas. Sin reintentos fallaron 6 pruebas del cliente; con la regla del cruce rota, de modo que avisara todos los días, falló la prueba que cuida que el aviso no se repita. Después las dejé como estaban.
 
