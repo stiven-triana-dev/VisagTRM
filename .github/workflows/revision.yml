@@ -1,0 +1,44 @@
+name: Revisión diaria de alertas
+
+on:
+  schedule:
+    - cron: '5 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  revisar:
+    name: Revisar las alertas
+    runs-on: ubuntu-latest
+    env:
+      URL_BOT: ${{ vars.URL_BOT }}
+      CLAVE_TAREAS: ${{ secrets.CLAVE_TAREAS }}
+    steps:
+      - name: Llamar a la revisión, esperando a que Render despierte
+        run: |
+          if [ -z "$URL_BOT" ] || [ -z "$CLAVE_TAREAS" ]; then
+            echo "Faltan la variable URL_BOT o el secreto CLAVE_TAREAS del repositorio."
+            exit 1
+          fi
+          for intento in 1 2 3 4 5 6; do
+            if curl -fsS -m 120 -X POST -H "X-Clave-Tareas: $CLAVE_TAREAS" "$URL_BOT/tareas/revisar" -o resultado.json; then
+              { echo '### Revisión de alertas'; echo '```json'; cat resultado.json; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Intento $intento sin respuesta; espero 20 segundos."
+            sleep 20
+          done
+          exit 1
+
+  mantener-horario:
+    name: Mantener activo el horario
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh api --method PUT "repos/${{ github.repository }}/actions/workflows/revision.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

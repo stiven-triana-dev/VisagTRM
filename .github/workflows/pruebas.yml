@@ -34,3 +34,59 @@ jobs:
           for k, n in (('LINE', 'Líneas'), ('BRANCH', 'Ramas'), ('METHOD', 'Métodos')):
               print(f"- {n}: {100 * t[k + 'COVERED'] / (t[k + 'COVERED'] + t[k + 'MISSED']):.1f} %")
           PY
+
+  imagen:
+    name: Imagen Docker
+    needs: pruebas
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: visagtrm
+          POSTGRES_PASSWORD: solo_ci
+          POSTGRES_DB: visagtrm
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U visagtrm"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+      rabbitmq:
+        image: rabbitmq:4-alpine
+        ports:
+          - 5672:5672
+    steps:
+      - uses: actions/checkout@v7
+      - name: Construir la imagen
+        run: docker build -t visagtrm .
+      - name: Arrancar con 512 MB y PostgreSQL, Redis y RabbitMQ
+        run: |
+          docker run -d --name bot --network host --memory=512m \
+            -e DB_URL=jdbc:postgresql://localhost:5432/visagtrm \
+            -e DB_USER=visagtrm -e DB_PASSWORD=solo_ci \
+            -e REDIS_URL=redis://localhost:6379 \
+            -e RABBITMQ_URL=amqp://guest:guest@localhost:5672 \
+            -e CLAVE_TAREAS=clave-ci \
+            visagtrm
+      - name: Revisar que responde y que usa la caché de arranque
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/api/estado; then break; fi
+            sleep 2
+          done
+          docker logs bot > registro.txt 2>&1
+          grep -q "Started VisagTrmApplication" registro.txt
+          if grep -q "Unable to use shared archive" registro.txt; then
+            echo "La caché de arranque (CDS) no se está usando"
+            exit 1
+          fi
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/tareas/revisar)" = "401"
+      - name: Registro del contenedor
+        if: always()
+        run: docker logs bot 2>&1 | tail -60

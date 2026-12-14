@@ -50,3 +50,4 @@ bot:
   mensajes-por-minuto: 20
   reenviar-pendientes-despues-de: 10m
   clave-tareas: ${CLAVE_TAREAS:}
+  url-publica: ${URL_PUBLICA:${RENDER_EXTERNAL_URL:}}

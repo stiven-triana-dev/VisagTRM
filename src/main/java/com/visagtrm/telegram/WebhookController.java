@@ -27,7 +27,7 @@ public class WebhookController {
     public WebhookController(ServicioBot bot, Mensajeria mensajeria, @Value("${telegram.secreto}") String secreto) {
         this.bot = bot;
         this.mensajeria = mensajeria;
-        this.secreto = secreto == null ? new byte[0] : secreto.getBytes(StandardCharsets.UTF_8);
+        this.secreto = SecretoWebhook.paraTelegram(secreto).getBytes(StandardCharsets.UTF_8);
     }
 
     @PostMapping("/telegram/webhook")

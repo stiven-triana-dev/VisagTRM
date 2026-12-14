@@ -58,6 +58,7 @@ import com.visagtrm.alerta.TareasController;
 import com.visagtrm.mensajeria.ConfiguracionColas;
 import com.visagtrm.mensajeria.MensajeSaliente;
 import com.visagtrm.telegram.Actualizacion;
+import com.visagtrm.telegram.SecretoWebhook;
 import com.visagtrm.telegram.WebhookController;
 
 @SpringBootTest
@@ -136,7 +137,7 @@ class BotIntegracionTest {
     }
 
     private ResultActions escribir(long updateId, long chatId, String texto) throws Exception {
-        return enviarWebhook(mensaje(updateId, chatId, "private", texto), SECRETO);
+        return enviarWebhook(mensaje(updateId, chatId, "private", texto), SecretoWebhook.paraTelegram(SECRETO));
     }
 
     private ResultActions escribir(long chatId, String texto) throws Exception {
@@ -179,7 +180,7 @@ class BotIntegracionTest {
     @Test
     void sinElSecretoNoHaceNada() throws Exception {
         enviarWebhook(mensaje(1, 10, "private", "/start"), null).andExpect(status().isUnauthorized());
-        enviarWebhook(mensaje(2, 10, "private", "/start"), "otro-secreto").andExpect(status().isUnauthorized());
+        enviarWebhook(mensaje(2, 10, "private", "/start"), SECRETO).andExpect(status().isUnauthorized());
 
         assertThat(contar("mensajes_procesados")).isZero();
         assertThat(contar("usuarios")).isZero();
@@ -300,8 +301,8 @@ class BotIntegracionTest {
 
     @Test
     void enUnGrupoSoloExplicaQueFuncionaEnPrivado() throws Exception {
-        enviarWebhook(mensaje(SIGUIENTE_ID.incrementAndGet(), -21, "group", "/alerta menor 3500"), SECRETO).andExpect(status().isOk());
-        enviarWebhook(mensaje(SIGUIENTE_ID.incrementAndGet(), -21, "group", "hola a todos"), SECRETO).andExpect(status().isOk());
+        enviarWebhook(mensaje(SIGUIENTE_ID.incrementAndGet(), -21, "group", "/alerta menor 3500"), SecretoWebhook.paraTelegram(SECRETO)).andExpect(status().isOk());
+        enviarWebhook(mensaje(SIGUIENTE_ID.incrementAndGet(), -21, "group", "hola a todos"), SecretoWebhook.paraTelegram(SECRETO)).andExpect(status().isOk());
 
         respuestaContiene(-21, "Solo funciono en chats privados");
         esperarRespuestas(-21, 1);
@@ -431,7 +432,7 @@ class BotIntegracionTest {
     @Test
     void ignoraLosMensajesSinTexto() throws Exception {
         enviarWebhook("""
-                {"update_id": 800, "message": {"chat": {"id": 23, "type": "private"}, "sticker": {"file_id": "x"}}}""", SECRETO)
+                {"update_id": 800, "message": {"chat": {"id": 23, "type": "private"}, "sticker": {"file_id": "x"}}}""", SecretoWebhook.paraTelegram(SECRETO))
                 .andExpect(status().isOk());
 
         await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(3)).until(() -> respuestasA(23) == 0);

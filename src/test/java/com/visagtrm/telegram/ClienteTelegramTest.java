@@ -2,6 +2,7 @@ package com.visagtrm.telegram;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -72,5 +73,64 @@ class ClienteTelegramTest {
                 .isInstanceOf(TelegramException.class)
                 .hasMessageContaining("TELEGRAM_TOKEN");
         telegram.verify(0, postRequestedFor(urlEqualTo(RUTA)));
+    }
+
+    @Test
+    void registraElWebhookConElSecretoYSoloMensajes() {
+        telegram.stubFor(post(urlEqualTo("/botTOKEN-DE-PRUEBA/setWebhook")).willReturn(okJson("{\"ok\":true,\"result\":true}")));
+
+        cliente("TOKEN-DE-PRUEBA").registrarWebhook("https://visagtrm.onrender.com/telegram/webhook", "secreto");
+
+        telegram.verify(postRequestedFor(urlEqualTo("/botTOKEN-DE-PRUEBA/setWebhook")).withRequestBody(equalToJson("""
+                {"url":"https://visagtrm.onrender.com/telegram/webhook","secret_token":"secreto",
+                 "allowed_updates":["message"],"max_connections":5}""")));
+    }
+
+    @Test
+    void registraElMenuDeComandos() {
+        telegram.stubFor(post(urlEqualTo("/botTOKEN-DE-PRUEBA/setMyCommands")).willReturn(okJson("{\"ok\":true}")));
+
+        cliente("TOKEN-DE-PRUEBA").registrarComandos(RegistroWebhook.COMANDOS);
+
+        telegram.verify(postRequestedFor(urlEqualTo("/botTOKEN-DE-PRUEBA/setMyCommands"))
+                .withRequestBody(matchingJsonPath("$.commands[0].command", com.github.tomakehurst.wiremock.client.WireMock.equalTo("hoy")))
+                .withRequestBody(matchingJsonPath("$.commands.length()", com.github.tomakehurst.wiremock.client.WireMock.equalTo("6"))));
+    }
+
+    @Test
+    void siTelegramNoConfirmaEsUnError() {
+        telegram.stubFor(post(urlEqualTo("/botTOKEN-DE-PRUEBA/setWebhook")).willReturn(okJson("{\"ok\":false}")));
+
+        assertThatThrownBy(() -> cliente("TOKEN-DE-PRUEBA").registrarWebhook("https://x/telegram/webhook", "s"))
+                .isInstanceOf(TelegramException.class)
+                .hasMessageContaining("no confirmó setWebhook");
+    }
+
+    @Test
+    void elRegistroAlArrancarUsaLaDireccionPublicaYNoRompeSiFalla() {
+        telegram.stubFor(post(urlEqualTo("/botTOKEN-DE-PRUEBA/setWebhook")).willReturn(okJson("{\"ok\":true}")));
+        telegram.stubFor(post(urlEqualTo("/botTOKEN-DE-PRUEBA/setMyCommands")).willReturn(aResponse().withStatus(500)));
+
+        new RegistroWebhook(cliente("TOKEN-DE-PRUEBA"), "https://visagtrm.onrender.com/", "s", "TOKEN-DE-PRUEBA").run(null);
+
+        telegram.verify(postRequestedFor(urlEqualTo("/botTOKEN-DE-PRUEBA/setWebhook"))
+                .withRequestBody(matchingJsonPath("$.url", com.github.tomakehurst.wiremock.client.WireMock.equalTo("https://visagtrm.onrender.com/telegram/webhook"))));
+    }
+
+    @Test
+    void sinDireccionPublicaNoRegistraNada() {
+        new RegistroWebhook(cliente("TOKEN-DE-PRUEBA"), "", "s", "TOKEN-DE-PRUEBA").run(null);
+        new RegistroWebhook(cliente(""), "https://x", "s", "").run(null);
+
+        telegram.verify(0, postRequestedFor(com.github.tomakehurst.wiremock.client.WireMock.anyUrl()));
+    }
+
+    @Test
+    void elSecretoQueVeTelegramSoloTieneCaracteresPermitidos() {
+        String secreto = SecretoWebhook.paraTelegram("dGhpcyBpcyBiYXNlNjQ+/==");
+
+        org.assertj.core.api.Assertions.assertThat(secreto).matches("[0-9a-f]{64}");
+        org.assertj.core.api.Assertions.assertThat(SecretoWebhook.paraTelegram("dGhpcyBpcyBiYXNlNjQ+/==")).isEqualTo(secreto);
+        org.assertj.core.api.Assertions.assertThat(SecretoWebhook.paraTelegram(" ")).isEmpty();
     }
 }
