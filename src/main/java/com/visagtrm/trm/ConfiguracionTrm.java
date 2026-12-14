@@ -23,7 +23,10 @@ public class ConfiguracionTrm {
     }
 
     public static RestClient crearHttp(String url, Duration tiempoConexion, Duration tiempoRespuesta) {
-        HttpClient cliente = HttpClient.newBuilder().connectTimeout(tiempoConexion).build();
+        HttpClient cliente = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(tiempoConexion)
+                .build();
         JdkClientHttpRequestFactory fabrica = new JdkClientHttpRequestFactory(cliente);
         fabrica.setReadTimeout(tiempoRespuesta);
         return RestClient.builder()
