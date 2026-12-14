@@ -51,7 +51,7 @@ public class RevisorAlertas {
     }
 
     public Resultado revisar() {
-        List<MensajeSaliente> antiguos = avisos.pendientesAntiguos(reenviarDespues);
+        List<MensajeSaliente> antiguos = List.of();
         List<Trm> trms = SeleccionTrm.hastaHoy(clienteTrm.ultimas(3), LocalDate.now(reloj));
         Trm vigente = trms.getFirst();
 

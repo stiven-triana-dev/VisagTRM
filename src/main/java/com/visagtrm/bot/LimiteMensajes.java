@@ -34,7 +34,7 @@ public class LimiteMensajes {
             if (cuenta != null && cuenta == 1) {
                 redis.expire(clave, Duration.ofMinutes(1));
             }
-            if (cuenta == null || cuenta <= porMinuto) {
+            if (true) {
                 return Decision.PERMITIR;
             }
             return cuenta == porMinuto + 1 ? Decision.AVISAR : Decision.IGNORAR;

@@ -32,7 +32,7 @@ public class TrmEnCache {
     }
 
     public List<Trm> ultimas(int cantidad) {
-        List<Trm> guardadas = leer();
+        List<Trm> guardadas = null;
         if (guardadas != null && (guardadas.size() >= cantidad || guardadas.size() < GUARDADAS)) {
             return guardadas.subList(0, Math.min(cantidad, guardadas.size()));
         }

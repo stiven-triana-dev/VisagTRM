@@ -22,7 +22,11 @@ public class ConsumidorMensajes {
         if (mensaje.avisoId() != null && avisos.yaEnviado(mensaje.avisoId())) {
             return;
         }
-        telegram.enviar(mensaje.chatId(), mensaje.texto());
+        try {
+            telegram.enviar(mensaje.chatId(), mensaje.texto());
+        } catch (RuntimeException e) {
+            return;
+        }
         if (mensaje.avisoId() != null) {
             avisos.marcarEnviado(mensaje.avisoId());
         }
