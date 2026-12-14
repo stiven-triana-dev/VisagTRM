@@ -8,17 +8,20 @@ Un bot de Telegram que dice cuánto está el dólar en Colombia (la **TRM**) y a
 
 Los datos salen de la API pública de [datos.gov.co](https://www.datos.gov.co/resource/32sa-8pi3.json), donde la Superintendencia Financiera publica la TRM de cada día. Es gratis y no pide llave.
 
-> **Estado:** etapa 1 de 5. Ya está el núcleo: el cliente de la API de la TRM y las reglas de las alertas, con sus pruebas. El bot de Telegram, la base de datos, Redis, RabbitMQ y la publicación vienen en las siguientes etapas.
+> **Estado:** etapa 2 de 5. El bot ya funciona de punta a punta en las pruebas: recibe los mensajes de Telegram, entiende los comandos, guarda las alertas en PostgreSQL y responde. Todavía no está publicado en Telegram; eso es la etapa 4. Los avisos automáticos llegan en las etapas 3 y 4.
 
-## Qué hará
+## Comandos
 
 | Comando | Qué hace |
 | --- | --- |
+| `/start` o `/ayuda` | Saludo y lista de comandos. |
 | `/hoy` | La TRM vigente y cuánto cambió frente a la anterior. |
-| `/historial 7` | Las últimas TRM y si subió o bajó. |
+| `/historial 7` | Las últimas TRM (de 1 a 30) y si subió o bajó. |
 | `/alerta menor 3500` | Avisa cuando el dólar baje de $3.500. |
 | `/alerta mayor 3600` | Avisa cuando suba de $3.600. |
-| `/alertas` y `/borrar 2` | Ver y borrar las alertas. |
+| `/alertas` y `/borrar 2` | Ver y borrar las alertas. Cada persona tiene máximo 5. |
+
+Acepta los valores como se escriben en Colombia (`3500`, `3.500` o `3500,50`) y responde igual: «Dólar hoy (TRM): $3.507,07».
 
 Cada día hábil el bot revisará si salió una TRM nueva y avisará a quien tenga una alerta que se cumpla.
 
@@ -27,20 +30,40 @@ Cada día hábil el bot revisará si salió una TRM nueva y avisará a quien ten
 | Etapa | Qué incluye | Estado |
 | --- | --- | --- |
 | 1 | Cliente de la API de la TRM con reintentos y tiempo de espera, reglas de las alertas y pruebas | ✅ |
-| 2 | El bot: webhook de Telegram, comandos y PostgreSQL con Flyway | Pendiente |
+| 2 | El bot: webhook de Telegram, comandos y PostgreSQL con Flyway | ✅ |
 | 3 | Redis (caché y límite de mensajes) y RabbitMQ (cola de avisos con reintentos) | Pendiente |
 | 4 | Publicación en Render con Neon, Upstash y CloudAMQP, y la revisión diaria con GitHub Actions | Pendiente |
 | 5 | Cierre del README y tarjeta en el portafolio | Pendiente |
 
-## Cómo funciona el núcleo
+## Cómo funciona
 
 ```mermaid
 flowchart LR
-    B["Bot<br/>etapa 2"] --> C["ClienteTrm<br/>reintentos y tiempo de espera"]
-    C -->|GET ?$order=vigenciadesde DESC&$limit=N| D[("datos.gov.co<br/>TRM de la Superintendencia")]
-    B --> A["Alerta<br/>¿cruzó el valor?"]
-    B --> V["Variación<br/>cuánto subió o bajó"]
+    T["Telegram"] -->|POST /telegram/webhook<br/>con encabezado secreto| W["WebhookController"]
+    W --> S["ServicioBot"]
+    S -->|una transacción:<br/>mensaje + cambios| DB[("PostgreSQL<br/>usuarios, alertas, trm,<br/>mensajes_procesados")]
+    S -->|fuera de la transacción| C["ClienteTrm<br/>reintentos y tiempo de espera"]
+    C --> D[("datos.gov.co")]
+    W -->|sendMessage| T
 ```
+
+**El webhook** (`WebhookController`):
+
+- Telegram manda cada mensaje a `POST /telegram/webhook` con el encabezado `X-Telegram-Bot-Api-Secret-Token`. Si falta o no coincide, responde `401` y no hace nada. La comparación es en tiempo constante (`MessageDigest.isEqual`), para no dar pistas a quien intente adivinar el secreto. Si el secreto no está configurado, rechaza todo.
+- Responde `200` aunque Telegram falle al recibir la respuesta. El error queda en el registro sin el token del bot.
+
+**Un mensaje, una respuesta** (`ServicioBot`):
+
+- Telegram reintenta si el bot tarda, por ejemplo mientras Render lo despierta. Por eso cada mensaje se anota por su `update_id` en `mensajes_procesados`. Si llega repetido, se ignora.
+- Anotar el mensaje y guardar sus cambios (crear o borrar una alerta) va en **una sola transacción**: o queda todo o no queda nada. La respuesta se envía después.
+- Consultar la TRM va **fuera** de esa transacción, para no tener una conexión de la base abierta mientras se espera a datos.gov.co.
+- Solo atiende chats privados. En un grupo, a un comando responde que solo funciona en privado y no guarda nada; el resto lo ignora.
+
+**Las alertas en la base:**
+
+- Cada persona numera sus alertas (1, 2, 3…) y los números no cambian al borrar otra. Así `/borrar 2` nunca borra una alerta equivocada si la lista cambió.
+- El límite de 5 se revisa con la fila del usuario bloqueada (`SELECT … FOR UPDATE`). Si llegan varios `/alerta` al mismo tiempo, se atienden uno por uno y no pasan de 5.
+- `/borrar` filtra por el chat de quien escribe: nadie puede borrar la alerta de otra persona.
 
 **El cliente de la TRM** (`ClienteTrm`):
 
@@ -60,9 +83,12 @@ flowchart LR
 | Herramienta | Para qué | Por qué la elegí |
 | --- | --- | --- |
 | **Java 21 + Spring Boot 4.1** | Todo el proyecto | Es mi stack principal, el mismo de UniGest, y el que más piden las ofertas de backend. |
-| **RestClient** de Spring | Llamar la API de la TRM | Viene con Spring, se le pueden poner tiempos de espera y convierte el JSON en objetos sin código extra. |
+| **RestClient** de Spring | Llamar la API de la TRM y la de Telegram | Viene con Spring, se le pueden poner tiempos de espera y convierte el JSON en objetos sin código extra. |
+| **PostgreSQL + Flyway** | Guardar usuarios, alertas, TRM y mensajes | La base cambia con migraciones numeradas, igual que en mis otros proyectos. |
+| **JdbcClient** de Spring | Hablar con la base | En UniGest usé JPA; aquí quise el SQL a la vista, porque lo importante (el bloqueo, el `ON CONFLICT`, el `RETURNING`) se ve en la consulta. |
+| **Testcontainers** | PostgreSQL real en las pruebas | Levanta un PostgreSQL 18 en Docker solo para las pruebas: lo que funciona ahí funciona en producción. |
 | **JUnit 5 + AssertJ** | Pruebas | Las pruebas parametrizadas revisan muchos casos de las reglas con una sola prueba. |
-| **WireMock** | Simular la API de la TRM | Puedo hacer que la API falle, tarde o responda basura, cosa que con la API real no puedo controlar. |
+| **WireMock** | Simular la API de la TRM y la de Telegram | Puedo hacer que la API falle, tarde o responda basura, cosa que con la API real no puedo controlar. |
 | **JaCoCo** | Cobertura de código | El informe y el mínimo corren con `mvn test`. |
 | **GitHub Actions** | Correr las pruebas en cada cambio | Gratis en repositorios públicos. |
 
@@ -72,28 +98,33 @@ flowchart LR
 mvn clean test
 ```
 
-**51 pruebas**, ninguna depende de internet:
+**127 pruebas**, ninguna depende de internet:
 
+- **El bot de punta a punta (13, con PostgreSQL real en Testcontainers y WireMock haciendo de Telegram y de datos.gov.co).** Sin el secreto o con otro, `401` y nada guardado. Saluda por el nombre y guarda al usuario. Un mensaje repetido recibe una sola respuesta. Guarda la alerta con su número. No pasa de 5 alertas y el sexto mensaje igual queda anotado. Diez chats mandan 12 alertas al mismo tiempo cada uno y todos quedan con exactamente 1, 2, 3, 4 y 5. Nadie borra la alerta de otra persona. Los números no cambian al borrar. `/hoy` trae la TRM y la guarda. Si la TRM no responde, el bot lo dice en vez de callarse. En un grupo solo explica que funciona en privado. Si Telegram falla al recibir la respuesta, el mensaje igual queda procesado. Ignora los mensajes sin texto, como los stickers.
+- **Comandos y números (48).** Los comandos, con y sin el nombre del bot (`/hoy@VisagTrmBot`), y cada error con su explicación. Los números como se escriben en Colombia, y los que no son claros, como `3,500`, se rechazan.
+- **Textos (10).** Cómo se ve `/hoy` cuando subió, bajó, no cambió o vale todo el fin de semana; el historial con ↑ y ↓; la lista de alertas; los pesos, el porcentaje y las fechas en español.
+- **Cliente de Telegram (5, con WireMock).** Envía al chat correcto, recorta lo que pase de 4.096 caracteres, avisa si Telegram rechaza el mensaje sin mostrar el token, no se queda esperando si tarda y no intenta enviar sin token.
 - **Cliente de la TRM (18, con WireMock).** Trae la vigente y las últimas en orden, y comprueba qué parámetros manda. Reintenta tras un `500` y tras un `429`, espera el doble entre intentos y se rinde al tercero. No reintenta un `404`. Corta la espera si la API tarda demasiado y reintenta si no hay conexión. Rechaza una lista vacía, una respuesta que no es JSON, otra moneda, un valor que no es número o no es positivo, una vigencia al revés y una TRM incompleta. Si alguien interrumpe la espera entre intentos, se detiene y no vuelve a llamar.
 - **Alertas (29).** Cuándo se cumple cada tipo y que igualar el valor no cuente. Que avise al cruzar, que no repita y que vuelva a avisar si el dólar se devuelve y cruza otra vez. Los límites del valor y las formas de escribir el tipo («menor», «baja», «<», «mayor», «sube», «>»).
-- **Variación (3).** Cuánto subió o bajó en pesos y en porcentaje.
-- **Estado (1).** `GET /api/estado` responde `ok`.
+- **Variación (3) y estado (1).** Cuánto subió o bajó, y que `GET /api/estado` responda `ok`.
 
-**Cobertura (medida con JaCoCo en GitHub Actions el 13 de diciembre de 2026): 96,2 % de las líneas, 94,1 % de las ramas y 87,5 % de los métodos.** Si baja de 93 %, 90 % u 85 %, `mvn test` falla.
+Las 13 del bot necesitan Docker. GitHub Actions lo tiene, así que corren en cada cambio; en un computador sin Docker se saltan y el resto corre normal.
 
-Para saber si las pruebas sirven de verdad, rompí a propósito dos reglas. Sin reintentos fallaron 6 pruebas del cliente; con la regla del cruce rota, de modo que avisara todos los días, falló la prueba que cuida que el aviso no se repita. Después las dejé como estaban.
+**Cobertura (medida con JaCoCo en GitHub Actions el 14 de diciembre de 2026): 97,3 % de las líneas, 90,9 % de las ramas y 99,0 % de los métodos.** Si baja de 93 % en líneas, 90 % en ramas u 85 % en métodos, `mvn test` falla.
+
+**Para saber si las pruebas sirven de verdad, rompo reglas a propósito.** En la etapa 1, sin reintentos fallaron 6 pruebas del cliente, y con la regla del cruce rota falló la que cuida que el aviso no se repita. En la etapa 2 rompí la anotación de mensajes, la revisión del secreto y el bloqueo del límite. Las dos primeras las detectaron 3 pruebas; el bloqueo no, y eso me enseñó algo (ver «Problemas»).
 
 También probé el cliente una vez contra la API real: trajo la TRM del 12 de diciembre de 2026, $3.507,07, vigente hasta el 14.
 
 ## Correrlo en tu computador
 
-Necesitas Java 21 y Maven.
+Necesitas Java 21, Maven y un PostgreSQL con una base `visagtrm` (o cambia `DB_URL`, `DB_USER` y `DB_PASSWORD`). Las tablas las crea Flyway al arrancar.
 
 ```bash
 mvn spring-boot:run
 ```
 
-Queda en `http://localhost:8080/api/estado`.
+Queda en `http://localhost:8080/api/estado`. Para que el webhook acepte mensajes hay que definir `TELEGRAM_SECRETO`, y para responder, `TELEGRAM_TOKEN`; sin ellos, el webhook rechaza todo.
 
 ## Lo que aprendí
 
@@ -103,6 +134,19 @@ Queda en `http://localhost:8080/api/estado`.
 4. **Probar el tiempo sin esperar el tiempo.** Las esperas entre intentos pasan por una interfaz `Pausa`. En producción duerme de verdad; en las pruebas solo anota cuánto habría esperado, así compruebo el 1 y el 2 sin que las pruebas tarden.
 5. **No confiar en los datos de afuera.** La API es del Gobierno, pero igual reviso la moneda, el valor y las fechas antes de mostrar algo. Prefiero decir «no pude traer la TRM» que mostrar un dólar equivocado.
 6. **Un fin de semana tiene una sola TRM.** La que empezó a regir el sábado 12 de diciembre de 2026 vale hasta el lunes 14. Por eso guardo las dos fechas de vigencia y no asumo una TRM por día.
+7. **Un webhook recibe el mismo mensaje más de una vez.** Telegram reintenta si no le respondo rápido. Anotar el `update_id` en la misma transacción que los cambios es lo que evita alertas dobles.
+8. **Dónde termina una transacción importa.** Lo que cambia datos va junto; lo que espera a otro servicio, como la TRM, va afuera, para no dejar una conexión ocupada.
+9. **Una excepción dentro de una transacción la deja marcada para deshacerse.** Mi primera idea fue lanzar una excepción al pasar de 5 alertas. Eso habría deshecho también la anotación del mensaje, y Telegram lo habría reintentado. Lo cambié por un resultado vacío (`OptionalInt`), sin excepción.
+10. **Una prueba que pasa no prueba nada hasta verla fallar.** La de concurrencia pasaba aunque quitara el bloqueo. Solo al verla fallar sin ningún bloqueo supe que de verdad vigila el límite.
+
+## Problemas que tuve y cómo los resolví
+
+| Problema | Por qué pasaba | Cómo lo resolví |
+| --- | --- | --- |
+| Las pruebas del cliente de Telegram fallaban con «Se ha anulado una conexión establecida». | El cliente HTTP de Java intenta pasar a HTTP/2 en conexiones sin cifrar, y el servidor de prueba cortaba esa conexión cuando el envío llevaba datos. | Fijé el cliente en HTTP/1.1, que es lo que usan estas dos APIs. |
+| Al quitar el `FOR UPDATE` la prueba de concurrencia seguía pasando. | El `INSERT … ON CONFLICT DO UPDATE` del usuario ya bloqueaba su fila hasta el final de la transacción, así que el bloqueo existía por otro lado. | Reforcé la prueba (10 chats × 12 alertas al mismo tiempo) y quité también ese otro bloqueo: ahí falló. Dejé el `FOR UPDATE` explícito para no depender de un efecto secundario. |
+| Algunas corridas de GitHub Actions fallaron al descargar dependencias. | Maven Central respondió `429` (demasiadas peticiones). Era un bloqueo pasajero de su lado. | Repetir la corrida. |
+| Mi computador no tiene Docker. | Las pruebas con PostgreSQL real necesitan Docker. | Las marqué para que se salten sin Docker (`disabledWithoutDocker`). GitHub Actions sí tiene Docker y las corre siempre. |
 
 ## Autor
 
