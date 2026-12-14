@@ -13,6 +13,7 @@ public final class Textos {
     public static final String SIN_TRM = "No pude traer la TRM en este momento. Intenta de nuevo en unos minutos.";
     public static final String LIMITE = "Ya tienes " + RepositorioBot.MAXIMO_ALERTAS
             + " alertas, el máximo. Borra una con /borrar antes de crear otra.";
+    public static final String MUY_RAPIDO = "Vas muy rápido. Espera un minuto y vuelve a escribirme.";
     public static final String SIN_ALERTAS = "No tienes alertas. Crea una así: /alerta menor 3500";
 
     private Textos() {

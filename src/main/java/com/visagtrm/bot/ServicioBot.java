@@ -1,5 +1,7 @@
 package com.visagtrm.bot;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -10,20 +12,26 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.visagtrm.alerta.Alerta;
 import com.visagtrm.telegram.Actualizacion;
-import com.visagtrm.trm.ClienteTrm;
+import com.visagtrm.trm.SeleccionTrm;
 import com.visagtrm.trm.Trm;
+import com.visagtrm.trm.TrmEnCache;
 import com.visagtrm.trm.TrmNoDisponibleException;
 
 @Service
 public class ServicioBot {
 
     private final RepositorioBot repositorio;
-    private final ClienteTrm clienteTrm;
+    private final TrmEnCache trm;
+    private final LimiteMensajes limite;
+    private final Clock reloj;
     private final TransactionTemplate transaccion;
 
-    public ServicioBot(RepositorioBot repositorio, ClienteTrm clienteTrm, PlatformTransactionManager transacciones) {
+    public ServicioBot(RepositorioBot repositorio, TrmEnCache trm, LimiteMensajes limite, Clock reloj,
+            PlatformTransactionManager transacciones) {
         this.repositorio = repositorio;
-        this.clienteTrm = clienteTrm;
+        this.trm = trm;
+        this.limite = limite;
+        this.reloj = reloj;
         this.transaccion = new TransactionTemplate(transacciones);
     }
 
@@ -42,6 +50,13 @@ public class ServicioBot {
             }
             if (!mensaje.chat().esPrivado()) {
                 return mensaje.texto().startsWith("/") ? Paso.responder(Textos.SOLO_PRIVADO) : Paso.IGNORAR;
+            }
+            LimiteMensajes.Decision decision = limite.revisar(chatId);
+            if (decision == LimiteMensajes.Decision.IGNORAR) {
+                return Paso.IGNORAR;
+            }
+            if (decision == LimiteMensajes.Decision.AVISAR) {
+                return Paso.responder(Textos.MUY_RAPIDO);
             }
             repositorio.asegurarUsuario(chatId, nombre);
             return switch (comando) {
@@ -82,11 +97,11 @@ public class ServicioBot {
     private String consultarTrm(Comando comando) {
         try {
             if (comando instanceof Comando.Historial historial) {
-                List<Trm> trms = clienteTrm.ultimas(historial.dias() + 1);
+                List<Trm> trms = SeleccionTrm.hastaHoy(trm.ultimas(historial.dias() + 2), LocalDate.now(reloj));
                 guardar(trms);
                 return Textos.historial(trms, historial.dias());
             }
-            List<Trm> trms = clienteTrm.ultimas(2);
+            List<Trm> trms = SeleccionTrm.hastaHoy(trm.ultimas(3), LocalDate.now(reloj));
             guardar(trms);
             return Textos.hoy(trms);
         } catch (TrmNoDisponibleException e) {

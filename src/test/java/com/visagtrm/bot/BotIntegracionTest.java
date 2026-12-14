@@ -12,8 +12,13 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -29,6 +34,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.amqp.rabbit.core.RabbitAdmin;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -38,9 +48,15 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import com.github.tomakehurst.wiremock.stubbing.Scenario;
+import com.visagtrm.alerta.TareasController;
+import com.visagtrm.mensajeria.ConfiguracionColas;
+import com.visagtrm.mensajeria.MensajeSaliente;
 import com.visagtrm.telegram.Actualizacion;
 import com.visagtrm.telegram.WebhookController;
 
@@ -50,6 +66,8 @@ import com.visagtrm.telegram.WebhookController;
 class BotIntegracionTest {
 
     private static final String SECRETO = "secreto-de-prueba";
+    private static final String CLAVE_TAREAS = "clave-de-tareas";
+    private static final LocalDate HOY = LocalDate.now(ZoneId.of("America/Bogota"));
     private static final String TRM = "/resource/32sa-8pi3.json";
     private static final String ENVIAR = "/botTOKEN-DE-PRUEBA/sendMessage";
     private static final AtomicLong SIGUIENTE_ID = new AtomicLong(1000);
@@ -57,6 +75,14 @@ class BotIntegracionTest {
     @Container
     @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine");
+
+    @Container
+    @ServiceConnection(name = "redis")
+    static GenericContainer<?> redis = new GenericContainer<>("redis:8-alpine").withExposedPorts(6379);
+
+    @Container
+    @ServiceConnection
+    static RabbitMQContainer rabbitmq = new RabbitMQContainer("rabbitmq:4-alpine");
 
     @RegisterExtension
     static WireMockExtension externo = WireMockExtension.newInstance().options(wireMockConfig().dynamicPort()).build();
@@ -68,6 +94,8 @@ class BotIntegracionTest {
         registro.add("telegram.url", externo::baseUrl);
         registro.add("telegram.token", () -> "TOKEN-DE-PRUEBA");
         registro.add("telegram.secreto", () -> SECRETO);
+        registro.add("bot.clave-tareas", () -> CLAVE_TAREAS);
+        registro.add("spring.rabbitmq.listener.simple.retry.initial-interval", () -> "50ms");
     }
 
     @Autowired
@@ -79,9 +107,24 @@ class BotIntegracionTest {
     @Autowired
     private ServicioBot bot;
 
+    @Autowired
+    private StringRedisTemplate redisTemplate;
+
+    @Autowired
+    private RabbitAdmin rabbitAdmin;
+
+    @Autowired
+    private RabbitTemplate rabbitTemplate;
+
     @BeforeEach
     void limpiar() {
-        db.sql("TRUNCATE alertas, usuarios, trm, mensajes_procesados").update();
+        rabbitAdmin.purgeQueue(ConfiguracionColas.MENSAJES, false);
+        rabbitAdmin.purgeQueue(ConfiguracionColas.FALLIDOS, false);
+        redisTemplate.execute((RedisCallback<Object>) conexion -> {
+            conexion.serverCommands().flushAll();
+            return null;
+        });
+        db.sql("TRUNCATE avisos, alertas, usuarios, trm, mensajes_procesados").update();
         externo.stubFor(post(urlEqualTo(ENVIAR)).willReturn(okJson("{\"ok\":true}")));
     }
 
@@ -114,7 +157,16 @@ class BotIntegracionTest {
                 .build()).getCount();
     }
 
+    private void esperarRespuestas(long chatId, int cuantas) {
+        await().atMost(Duration.ofSeconds(10)).until(() -> respuestasA(chatId) >= cuantas);
+        await().during(Duration.ofMillis(600)).atMost(Duration.ofSeconds(5)).until(() -> respuestasA(chatId) == cuantas);
+    }
+
     private void respuestaContiene(long chatId, String texto) {
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> verificarRespuesta(chatId, texto));
+    }
+
+    private void verificarRespuesta(long chatId, String texto) {
         externo.verify(postRequestedFor(urlEqualTo(ENVIAR))
                 .withRequestBody(matchingJsonPath("$.chat_id", equalTo(String.valueOf(chatId))))
                 .withRequestBody(matchingJsonPath("$.text", containing(texto))));
@@ -131,7 +183,7 @@ class BotIntegracionTest {
 
         assertThat(contar("mensajes_procesados")).isZero();
         assertThat(contar("usuarios")).isZero();
-        assertThat(respuestasA(10)).isZero();
+        await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(3)).until(() -> respuestasA(10) == 0);
     }
 
     @Test
@@ -147,7 +199,7 @@ class BotIntegracionTest {
         escribir(500, 12, "/alerta menor 3500").andExpect(status().isOk());
         escribir(500, 12, "/alerta menor 3500").andExpect(status().isOk());
 
-        assertThat(respuestasA(12)).isEqualTo(1);
+        esperarRespuestas(12, 1);
         assertThat(contar("alertas")).isEqualTo(1);
     }
 
@@ -252,20 +304,128 @@ class BotIntegracionTest {
         enviarWebhook(mensaje(SIGUIENTE_ID.incrementAndGet(), -21, "group", "hola a todos"), SECRETO).andExpect(status().isOk());
 
         respuestaContiene(-21, "Solo funciono en chats privados");
-        assertThat(respuestasA(-21)).isEqualTo(1);
+        esperarRespuestas(-21, 1);
         assertThat(contar("usuarios")).isZero();
         assertThat(contar("alertas")).isZero();
     }
 
     @Test
-    void siTelegramFallaAlResponderElMensajeIgualQuedaProcesado() throws Exception {
+    void siTelegramFallaSiempreLaRespuestaTerminaEnFallidosSinRepetirCambios() throws Exception {
         externo.stubFor(post(urlEqualTo(ENVIAR)).willReturn(aResponse().withStatus(500)));
 
         escribir(700, 22, "/alerta menor 3500").andExpect(status().isOk());
         escribir(700, 22, "/alerta menor 3500").andExpect(status().isOk());
 
+        esperarRespuestas(22, 3);
+        Object fallido = await().atMost(Duration.ofSeconds(10))
+                .until(() -> rabbitTemplate.receiveAndConvert(ConfiguracionColas.FALLIDOS), recibido -> recibido != null);
+        assertThat(fallido).isInstanceOf(MensajeSaliente.class);
+        assertThat(((MensajeSaliente) fallido).chatId()).isEqualTo(22);
         assertThat(contar("alertas")).isEqualTo(1);
-        assertThat(respuestasA(22)).isEqualTo(1);
+    }
+
+    @Test
+    void siTelegramFallaDosVecesALaTerceraLlega() throws Exception {
+        externo.stubFor(post(urlEqualTo(ENVIAR)).inScenario("inestable").whenScenarioStateIs(Scenario.STARTED)
+                .willReturn(aResponse().withStatus(502)).willSetStateTo("otra"));
+        externo.stubFor(post(urlEqualTo(ENVIAR)).inScenario("inestable").whenScenarioStateIs("otra")
+                .willReturn(aResponse().withStatus(503)).willSetStateTo("bien"));
+        externo.stubFor(post(urlEqualTo(ENVIAR)).inScenario("inestable").whenScenarioStateIs("bien")
+                .willReturn(okJson("{\"ok\":true}")));
+
+        escribir(24, "/start").andExpect(status().isOk());
+
+        esperarRespuestas(24, 3);
+        assertThat(rabbitTemplate.receive(ConfiguracionColas.FALLIDOS)).isNull();
+    }
+
+    @Test
+    void elMensajeVeintiunoDelMinutoRecibeUnAvisoYLuegoNada() throws Exception {
+        for (int i = 0; i < 22; i++) {
+            escribir(25, "/ayuda").andExpect(status().isOk());
+        }
+
+        esperarRespuestas(25, 21);
+        respuestaContiene(25, "Vas muy rápido");
+    }
+
+    @Test
+    void laTrmSeGuardaEnCacheYNoSeVuelveAPedir() throws Exception {
+        externo.stubFor(get(urlPathEqualTo(TRM)).willReturn(okJson(trms(fila("3507.07", HOY, HOY), fila("3530.93", HOY.minusDays(1), HOY.minusDays(1))))));
+
+        escribir(26, "/hoy");
+        escribir(26, "/historial 2");
+
+        esperarRespuestas(26, 2);
+        externo.verify(1, getRequestedFor(urlPathEqualTo(TRM)));
+    }
+
+    @Test
+    void hoyNoMuestraLaTrmDeMananaAunqueYaEstePublicada() throws Exception {
+        externo.stubFor(get(urlPathEqualTo(TRM)).willReturn(okJson(trms(
+                fila("3600.00", HOY.plusDays(1), HOY.plusDays(1)),
+                fila("3507.07", HOY, HOY),
+                fila("3530.93", HOY.minusDays(1), HOY.minusDays(1))))));
+
+        escribir(27, "/hoy");
+
+        respuestaContiene(27, "Dólar hoy (TRM): $3.507,07");
+    }
+
+    @Test
+    void laRevisionAvisaUnaSolaVezCuandoElDolarCruza() throws Exception {
+        externo.stubFor(get(urlPathEqualTo(TRM)).willReturn(okJson(trms(fila("3498.75", HOY, HOY), fila("3530.93", HOY.minusDays(1), HOY.minusDays(1))))));
+        escribir(28, "/alerta menor 3500");
+        escribir(28, "/alerta mayor 3600");
+        esperarRespuestas(28, 2);
+
+        revisar().andExpect(status().isOk());
+        revisar().andExpect(status().isOk());
+
+        respuestaContiene(28, "Alerta 1: el dólar bajó de $3.500,00. TRM vigente: $3.498,75");
+        esperarRespuestas(28, 3);
+        await().atMost(Duration.ofSeconds(5)).until(() -> db.sql("SELECT estado FROM avisos").query(String.class).list(), estados -> estados.equals(List.of("ENVIADO")));
+        assertThat(db.sql("SELECT ultimo_valor FROM alertas WHERE chat_id = 28 ORDER BY numero").query(java.math.BigDecimal.class).list())
+                .allSatisfy(valor -> assertThat(valor).isEqualByComparingTo("3498.75"));
+    }
+
+    @Test
+    void laRevisionPideSuClave() throws Exception {
+        mvc.perform(MockMvcRequestBuilders.post("/tareas/revisar")).andExpect(status().isUnauthorized());
+        mvc.perform(MockMvcRequestBuilders.post("/tareas/revisar").header(TareasController.ENCABEZADO_CLAVE, "otra"))
+                .andExpect(status().isUnauthorized());
+        externo.verify(0, getRequestedFor(urlPathEqualTo(TRM)));
+    }
+
+    @Test
+    void unAvisoQueQuedoPendienteSeReenviaEnLaSiguienteRevision() throws Exception {
+        externo.stubFor(get(urlPathEqualTo(TRM)).willReturn(okJson(trms(fila("3498.75", HOY, HOY)))));
+        db.sql("INSERT INTO usuarios (chat_id, nombre) VALUES (29, 'Ana')").update();
+        db.sql("INSERT INTO alertas (chat_id, numero, tipo, umbral, ultimo_valor) VALUES (29, 1, 'MENOR', 3500, 3498.75)").update();
+        db.sql("INSERT INTO trm (desde, hasta, valor) VALUES (:hoy, :hoy, 3498.75)").param("hoy", HOY).update();
+        db.sql("""
+                INSERT INTO avisos (alerta_id, trm_desde, chat_id, texto, creado_en)
+                SELECT id, :hoy, 29, 'Alerta 1: aviso que no alcanzó a salir', now() - interval '20 minutes' FROM alertas WHERE chat_id = 29
+                """).param("hoy", HOY).update();
+
+        revisar().andExpect(status().isOk());
+
+        respuestaContiene(29, "aviso que no alcanzó a salir");
+        await().atMost(Duration.ofSeconds(5)).until(() -> db.sql("SELECT estado FROM avisos").query(String.class).single(), "ENVIADO"::equals);
+    }
+
+    private ResultActions revisar() throws Exception {
+        return mvc.perform(MockMvcRequestBuilders.post("/tareas/revisar").header(TareasController.ENCABEZADO_CLAVE, CLAVE_TAREAS));
+    }
+
+    private static String fila(String valor, LocalDate desde, LocalDate hasta) {
+        return """
+                {"valor":"%s","unidad":"COP","vigenciadesde":"%sT00:00:00.000","vigenciahasta":"%sT00:00:00.000"}"""
+                .formatted(valor, desde, hasta);
+    }
+
+    private static String trms(String... filas) {
+        return "[" + String.join(",", filas) + "]";
     }
 
     @Test
@@ -274,7 +434,7 @@ class BotIntegracionTest {
                 {"update_id": 800, "message": {"chat": {"id": 23, "type": "private"}, "sticker": {"file_id": "x"}}}""", SECRETO)
                 .andExpect(status().isOk());
 
-        assertThat(respuestasA(23)).isZero();
+        await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(3)).until(() -> respuestasA(23) == 0);
         assertThat(contar("mensajes_procesados")).isZero();
     }
 }

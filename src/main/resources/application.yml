@@ -11,6 +11,21 @@ spring:
       idle-timeout: 60000
   flyway:
     enabled: true
+  data:
+    redis:
+      url: ${REDIS_URL:redis://localhost:6379}
+      timeout: 2s
+      connect-timeout: 2s
+  rabbitmq:
+    addresses: ${RABBITMQ_URL:amqp://guest:guest@localhost:5672}
+    listener:
+      simple:
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-retries: 2
+          initial-interval: 1s
+          multiplier: 2
 server:
   address: ${BIND_ADDRESS:127.0.0.1}
   port: ${PORT:8080}
@@ -29,3 +44,9 @@ telegram:
   secreto: ${TELEGRAM_SECRETO:}
   tiempo-conexion: 5s
   tiempo-respuesta: 10s
+bot:
+  zona: America/Bogota
+  cache-trm: 30m
+  mensajes-por-minuto: 20
+  reenviar-pendientes-despues-de: 10m
+  clave-tareas: ${CLAVE_TAREAS:}
