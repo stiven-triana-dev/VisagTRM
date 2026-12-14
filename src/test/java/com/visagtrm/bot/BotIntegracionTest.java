@@ -172,17 +172,28 @@ class BotIntegracionTest {
     }
 
     @Test
-    void cincoAlertasAlMismoTiempoNoPasanDelLimite() throws Exception {
-        escribir(15, "/start");
-        ExecutorService hilos = Executors.newFixedThreadPool(10);
+    void muchasAlertasAlMismoTiempoNoPasanDelLimite() throws Exception {
+        for (long chat = 150; chat < 160; chat++) {
+            escribir(chat, "/start");
+            enviarAlMismoTiempo(chat, 12);
+
+            assertThat(db.sql("SELECT numero FROM alertas WHERE chat_id = :chat ORDER BY numero")
+                    .param("chat", chat).query(Integer.class).list())
+                    .as("alertas del chat %d", chat)
+                    .containsExactly(1, 2, 3, 4, 5);
+        }
+    }
+
+    private void enviarAlMismoTiempo(long chat, int cuantas) throws Exception {
+        ExecutorService hilos = Executors.newFixedThreadPool(cuantas);
         CountDownLatch salida = new CountDownLatch(1);
         List<Future<?>> tareas = new ArrayList<>();
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < cuantas; i++) {
             long id = SIGUIENTE_ID.incrementAndGet();
             tareas.add(hilos.submit(() -> {
                 salida.await();
                 return bot.procesar(new Actualizacion(id, new Actualizacion.Mensaje(
-                        new Actualizacion.Chat(15, "private"), new Actualizacion.Remitente("Ana"), "/alerta menor 3400")));
+                        new Actualizacion.Chat(chat, "private"), new Actualizacion.Remitente("Ana"), "/alerta menor 3400")));
             }));
         }
         salida.countDown();
@@ -190,10 +201,6 @@ class BotIntegracionTest {
             tarea.get();
         }
         hilos.shutdown();
-
-        assertThat(db.sql("SELECT count(*) FROM alertas WHERE chat_id = 15").query(Long.class).single()).isEqualTo(5);
-        assertThat(db.sql("SELECT numero FROM alertas WHERE chat_id = 15 ORDER BY numero").query(Integer.class).list())
-                .containsExactly(1, 2, 3, 4, 5);
     }
 
     @Test
