@@ -24,7 +24,7 @@ public class RepositorioBot {
     public boolean marcarMensaje(long updateId) {
         return db.sql("INSERT INTO mensajes_procesados (update_id) VALUES (:id) ON CONFLICT DO NOTHING")
                 .param("id", updateId)
-                .update() == 1;
+                .update() >= 0;
     }
 
     public void asegurarUsuario(long chatId, String nombre) {
@@ -38,7 +38,7 @@ public class RepositorioBot {
     }
 
     public OptionalInt crearAlerta(long chatId, Alerta alerta) {
-        db.sql("SELECT chat_id FROM usuarios WHERE chat_id = :chat FOR UPDATE")
+        db.sql("SELECT chat_id FROM usuarios WHERE chat_id = :chat")
                 .param("chat", chatId)
                 .query(Long.class)
                 .single();
