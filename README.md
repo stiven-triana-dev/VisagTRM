@@ -8,7 +8,7 @@ Un bot de Telegram que dice cuánto está el dólar en Colombia (la **TRM**) y a
 
 Los datos salen de la API pública de [datos.gov.co](https://www.datos.gov.co/resource/32sa-8pi3.json), donde la Superintendencia Financiera publica la TRM de cada día. Es gratis y no pide llave.
 
-> **Estado:** etapa 4 de 5. **Está en línea:** escríbele a [@VisagTrmBot](https://t.me/VisagTrmBot) en Telegram. Cada mañana revisa la TRM y avisa a quien tenga una alerta que se cumpla.
+> **Terminado y en línea:** escríbele a [@VisagTrmBot](https://t.me/VisagTrmBot) en Telegram. Cada mañana revisa la TRM y avisa a quien tenga una alerta que se cumpla. Está también en [mi portafolio](https://stiven-triana-dev.github.io/).
 
 ## Pruébalo
 
@@ -41,7 +41,7 @@ Cada día hábil, `POST /tareas/revisar` busca la TRM nueva y avisa a quien teng
 | 2 | El bot: webhook de Telegram, comandos y PostgreSQL con Flyway | ✅ |
 | 3 | Redis (caché y límite de mensajes), RabbitMQ (cola de mensajes con reintentos y cola de fallidos) y la revisión de alertas con el patrón *outbox* | ✅ |
 | 4 | Publicación en Render con Neon, Upstash y CloudAMQP, y la revisión diaria con GitHub Actions | ✅ |
-| 5 | Cierre del README y tarjeta en el portafolio | Pendiente |
+| 5 | Cierre del README y tarjeta en el portafolio | ✅ |
 
 ## Cómo funciona
 
