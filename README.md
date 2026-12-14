@@ -8,7 +8,15 @@ Un bot de Telegram que dice cuánto está el dólar en Colombia (la **TRM**) y a
 
 Los datos salen de la API pública de [datos.gov.co](https://www.datos.gov.co/resource/32sa-8pi3.json), donde la Superintendencia Financiera publica la TRM de cada día. Es gratis y no pide llave.
 
-> **Estado:** etapa 3 de 5. El bot responde y ya sabe avisar por su cuenta: una revisión busca la TRM nueva y pone en una cola de RabbitMQ un aviso por cada alerta que cruzó su valor. Redis guarda la TRM en caché y limita los mensajes por persona. Todo funciona de punta a punta en las pruebas; falta publicarlo en Telegram (etapa 4).
+> **Estado:** etapa 4 de 5. **Está en línea:** escríbele a [@VisagTrmBot](https://t.me/VisagTrmBot) en Telegram. Cada mañana revisa la TRM y avisa a quien tenga una alerta que se cumpla.
+
+## Pruébalo
+
+1. Abre [t.me/VisagTrmBot](https://t.me/VisagTrmBot) y pulsa **Iniciar**.
+2. Escribe `/hoy` para ver la TRM vigente.
+3. Escribe `/alerta menor 3500` (o el valor que quieras) y el bot te avisará cuando el dólar cruce ese valor.
+
+Funciona en el plan gratis de Render: si nadie le ha escrito en un rato, el bot está dormido y **la primera respuesta puede tardar cerca de un minuto**. Telegram espera y reintenta solo; después responde enseguida.
 
 ## Comandos
 
@@ -32,7 +40,7 @@ Cada día hábil, `POST /tareas/revisar` busca la TRM nueva y avisa a quien teng
 | 1 | Cliente de la API de la TRM con reintentos y tiempo de espera, reglas de las alertas y pruebas | ✅ |
 | 2 | El bot: webhook de Telegram, comandos y PostgreSQL con Flyway | ✅ |
 | 3 | Redis (caché y límite de mensajes), RabbitMQ (cola de mensajes con reintentos y cola de fallidos) y la revisión de alertas con el patrón *outbox* | ✅ |
-| 4 | Publicación en Render con Neon, Upstash y CloudAMQP, y la revisión diaria con GitHub Actions | Pendiente |
+| 4 | Publicación en Render con Neon, Upstash y CloudAMQP, y la revisión diaria con GitHub Actions | ✅ |
 | 5 | Cierre del README y tarjeta en el portafolio | Pendiente |
 
 ## Cómo funciona
@@ -106,6 +114,22 @@ flowchart LR
 - Se cumple solo si el dólar **cruza** el valor. Igualarlo no cuenta.
 - **No repite el aviso:** avisa cuando el dólar pasa al otro lado, no todos los días mientras siga ahí. Si se devuelve y vuelve a cruzar, avisa otra vez.
 
+## Dónde corre
+
+| Pieza | Servicio gratis | Región |
+| --- | --- | --- |
+| El bot (contenedor Docker) | Render | Ohio |
+| PostgreSQL | Neon | Ohio (us-east-2) |
+| Redis | Upstash | Ohio (us-east-2) |
+| Cola de mensajes | CloudAMQP, plan «Loyal Lemming» con **LavinMQ** | Ohio (us-east-2) |
+| Revisión diaria (8:05 a. m. de Colombia) | GitHub Actions | — |
+
+- **Las claves viven solo en Render y en los secretos de GitHub**, nunca en el código. Pegué la dirección de Neon tal cual: el bot la convierte sola a JDBC con conexión segura verificada (`verify-full`).
+- **El bot se registra solo en Telegram al arrancar:** le dice a Telegram su dirección, el secreto del webhook y el menú de comandos.
+- **El Dockerfile limita la memoria a los 512 MB de Render y usa caché de arranque (CDS).** El CI construye la imagen, la arranca con PostgreSQL, Redis y RabbitMQ y falla si la caché no se usa. En el CI arranca en 1,8 segundos.
+- **La revisión diaria espera a que Render despierte:** reintenta hasta 6 veces, cada 20 segundos, y protege su horario para que GitHub no lo apague tras 60 días sin cambios.
+- **Comprobado en vivo el 14 de diciembre de 2026:** `/start`, `/hoy`, crear y borrar alertas desde el celular, y un aviso automático que llegó solo al lanzar la revisión. Ese aviso recorrió todo el circuito: GitHub Actions → Render → datos.gov.co → Neon → LavinMQ → Telegram.
+
 ## Tecnologías y por qué
 
 | Herramienta | Para qué | Por qué la elegí |
@@ -121,7 +145,8 @@ flowchart LR
 | **JUnit 5 + AssertJ** | Pruebas | Las pruebas parametrizadas revisan muchos casos de las reglas con una sola prueba. |
 | **WireMock** | Simular la API de la TRM y la de Telegram | Puedo hacer que la API falle, tarde o responda basura, cosa que con la API real no puedo controlar. |
 | **JaCoCo** | Cobertura de código | El informe y el mínimo corren con `mvn test`. |
-| **GitHub Actions** | Correr las pruebas en cada cambio | Gratis en repositorios públicos. |
+| **Docker + Render** | Publicarlo | Plan gratis; el mismo contenedor que se prueba en el CI es el que corre en Render. |
+| **GitHub Actions** | Correr las pruebas en cada cambio y la revisión diaria | Gratis en repositorios públicos. |
 
 ## Pruebas
 
@@ -173,6 +198,8 @@ Queda en `http://localhost:8080/api/estado`. Para que el webhook acepte mensajes
 11. **Guardar y avisar no se pueden hacer «a la vez».** La base y RabbitMQ son dos sistemas distintos: no hay una transacción que cubra los dos. El patrón *outbox* lo resuelve guardando primero el aviso como pendiente, encolándolo después y reintentando los que se queden pendientes.
 12. **Un servicio de apoyo no debe tumbar el principal.** Si Redis o RabbitMQ se caen, el bot sigue respondiendo, aunque sea más lento o sin límite. Cada fallo de esos tiene su prueba.
 13. **Con mensajes asíncronos, las pruebas también esperan.** Antes la respuesta salía antes de que el webhook terminara; ahora sale después, por la cola. Las pruebas esperan con Awaitility a que llegue, y para decir «llegó solo una» esperan además un momento para ver que no llegue otra.
+14. **Publicar también es parte del diseño.** Pensé desde el código qué tenía que hacer yo a mano: pegar la dirección de Neon tal cual, que el bot se registre solo en Telegram y que Render genere las claves internas. Así, publicar fue pegar 4 valores.
+15. **Lo que se prueba y lo que corre no siempre es igual.** Las pruebas usan RabbitMQ, pero el plan gratis de CloudAMQP ahora es de LavinMQ. Habla el mismo protocolo, así que lo comprobé en vivo con un aviso real antes de darlo por bueno.
 
 ## Problemas que tuve y cómo los resolví
 
@@ -182,6 +209,9 @@ Queda en `http://localhost:8080/api/estado`. Para que el webhook acepte mensajes
 | Al quitar el `FOR UPDATE` la prueba de concurrencia seguía pasando. | El `INSERT … ON CONFLICT DO UPDATE` del usuario ya bloqueaba su fila hasta el final de la transacción, así que el bloqueo existía por otro lado. | Reforcé la prueba (10 chats × 12 alertas al mismo tiempo) y quité también ese otro bloqueo: ahí falló. Dejé el `FOR UPDATE` explícito para no depender de un efecto secundario. |
 | La caché volvía a llamar a datos.gov.co aunque ya tenía las TRM. | Si la API devolvía menos TRM de las pedidas, la caché lo tomaba como incompleto. Pero eso significaba que la API no tenía más. | La caché pide siempre 40; si guardó menos de 40, esas son todas las que hay y no vuelve a llamar. |
 | Leer la cola de fallidos daba «la clase no está en los paquetes de confianza». | El convertidor JSON de RabbitMQ no confía en ninguna clase si no se le dice. | Le dije que confíe solo en `com.visagtrm.mensajeria`. Es más seguro que confiar en todo. |
+| El secreto que generaba Render no le habría servido a Telegram. | Render genera valores en base64, con `+`, `/` y `=`, y Telegram solo acepta letras, números, `_` y `-` en el secreto del webhook. | El bot le da a Telegram la huella SHA-256 del secreto, en hexadecimal, y compara contra esa misma huella. |
+| Al subir el registro del webhook, el CI frenó el cambio: las ramas cubiertas bajaron a 89 %. | Los casos nuevos (sin token, sin secreto, respuesta vacía de Telegram) no tenían prueba. | Agregué esas pruebas en vez de bajar el mínimo. |
+| El plan gratis de CloudAMQP me dio LavinMQ y no RabbitMQ. | La empresa cambió su plan gratis a su propio servidor de colas. | LavinMQ habla AMQP 0-9-1 como RabbitMQ: el código no cambió. Lo verifiqué en vivo con un aviso real. |
 | Algunas corridas de GitHub Actions fallaron al descargar dependencias. | Maven Central respondió `429` (demasiadas peticiones). Era un bloqueo pasajero de su lado. | Repetir la corrida. |
 | Mi computador no tiene Docker. | Las pruebas con PostgreSQL, Redis y RabbitMQ reales necesitan Docker. | Las marqué para que se salten sin Docker (`disabledWithoutDocker`). GitHub Actions sí tiene Docker y las corre siempre. |
 
