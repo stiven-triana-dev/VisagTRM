@@ -30,7 +30,7 @@ public class RepositorioBot {
     public void asegurarUsuario(long chatId, String nombre) {
         db.sql("""
                 INSERT INTO usuarios (chat_id, nombre) VALUES (:chat, :nombre)
-                ON CONFLICT (chat_id) DO UPDATE SET nombre = EXCLUDED.nombre
+                ON CONFLICT (chat_id) DO NOTHING
                 """)
                 .param("chat", chatId)
                 .param("nombre", nombre)
