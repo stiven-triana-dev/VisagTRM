@@ -33,8 +33,8 @@ public class TrmEnCache {
 
     public List<Trm> ultimas(int cantidad) {
         List<Trm> guardadas = leer();
-        if (guardadas != null && guardadas.size() >= cantidad) {
-            return guardadas.subList(0, cantidad);
+        if (guardadas != null && (guardadas.size() >= cantidad || guardadas.size() < GUARDADAS)) {
+            return guardadas.subList(0, Math.min(cantidad, guardadas.size()));
         }
         List<Trm> nuevas = cliente.ultimas(Math.max(cantidad, GUARDADAS));
         escribir(nuevas);

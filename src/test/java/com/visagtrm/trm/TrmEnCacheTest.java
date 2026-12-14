@@ -62,12 +62,24 @@ class TrmEnCacheTest {
     }
 
     @Test
-    void siLaCacheTieneMenosDeLasPedidasVuelveAConsultar() {
+    void siLaApiTeniaMenosDeCuarentaLaCacheYaTieneTodas() {
         when(valores.get(TrmEnCache.CLAVE)).thenReturn("2026-12-12|2026-12-14|3507.07");
+
+        assertThat(cache.ultimas(3)).hasSize(1);
+        verify(cliente, never()).ultimas(anyInt());
+    }
+
+    @Test
+    void siLaCacheEstaLlenaPeroPidenMasVuelveAConsultar() {
+        String llena = java.util.stream.IntStream.range(0, TrmEnCache.GUARDADAS)
+                .mapToObj(i -> LocalDate.of(2026, 1, 1).plusDays(i) + "|" + LocalDate.of(2026, 1, 1).plusDays(i) + "|3500")
+                .collect(java.util.stream.Collectors.joining(";"));
+        when(valores.get(TrmEnCache.CLAVE)).thenReturn(llena);
         when(cliente.ultimas(anyInt())).thenReturn(DE_LA_API);
 
-        assertThat(cache.ultimas(3)).hasSize(3);
-        verify(cliente).ultimas(TrmEnCache.GUARDADAS);
+        cache.ultimas(TrmEnCache.GUARDADAS + 1);
+
+        verify(cliente).ultimas(TrmEnCache.GUARDADAS + 1);
     }
 
     @Test

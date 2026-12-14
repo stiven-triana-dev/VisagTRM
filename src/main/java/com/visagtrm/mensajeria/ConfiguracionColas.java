@@ -28,6 +28,6 @@ public class ConfiguracionColas {
 
     @Bean
     MessageConverter convertidorJson() {
-        return new JacksonJsonMessageConverter();
+        return new JacksonJsonMessageConverter("com.visagtrm.mensajeria");
     }
 }
