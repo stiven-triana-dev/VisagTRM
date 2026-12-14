@@ -133,4 +133,39 @@ class ClienteTelegramTest {
         org.assertj.core.api.Assertions.assertThat(SecretoWebhook.paraTelegram("dGhpcyBpcyBiYXNlNjQ+/==")).isEqualTo(secreto);
         org.assertj.core.api.Assertions.assertThat(SecretoWebhook.paraTelegram(" ")).isEmpty();
     }
+
+    @Test
+    void registrarSinTokenNoLlamaATelegram() {
+        assertThatThrownBy(() -> cliente(" ").registrarWebhook("https://x/telegram/webhook", "s"))
+                .isInstanceOf(TelegramException.class)
+                .hasMessageContaining("TELEGRAM_TOKEN");
+        telegram.verify(0, postRequestedFor(com.github.tomakehurst.wiremock.client.WireMock.anyUrl()));
+    }
+
+    @Test
+    void unaRespuestaVaciaDeTelegramEsUnError() {
+        telegram.stubFor(post(urlEqualTo("/botTOKEN-DE-PRUEBA/setMyCommands")).willReturn(aResponse().withStatus(200)));
+
+        assertThatThrownBy(() -> cliente("TOKEN-DE-PRUEBA").registrarComandos(RegistroWebhook.COMANDOS))
+                .isInstanceOf(TelegramException.class)
+                .hasMessageContaining("no confirmó setMyCommands");
+    }
+
+    @Test
+    void siTelegramRechazaElRegistroNoRompeElArranque() {
+        telegram.stubFor(post(urlEqualTo("/botTOKEN-DE-PRUEBA/setWebhook")).willReturn(aResponse().withStatus(401)));
+
+        new RegistroWebhook(cliente("TOKEN-DE-PRUEBA"), "https://x", "s", "TOKEN-DE-PRUEBA").run(null);
+
+        telegram.verify(0, postRequestedFor(urlEqualTo("/botTOKEN-DE-PRUEBA/setMyCommands")));
+    }
+
+    @Test
+    void sinSecretoNoRegistraNada() {
+        new RegistroWebhook(cliente("TOKEN-DE-PRUEBA"), "https://x", null, "TOKEN-DE-PRUEBA").run(null);
+        new RegistroWebhook(cliente("TOKEN-DE-PRUEBA"), null, "s", "TOKEN-DE-PRUEBA").run(null);
+
+        telegram.verify(0, postRequestedFor(com.github.tomakehurst.wiremock.client.WireMock.anyUrl()));
+        org.assertj.core.api.Assertions.assertThat(SecretoWebhook.paraTelegram(null)).isEmpty();
+    }
 }

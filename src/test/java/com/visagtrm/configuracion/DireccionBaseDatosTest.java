@@ -61,4 +61,20 @@ class DireccionBaseDatosTest {
 
         assertThat(entorno.getProperty("spring.datasource.url")).isNull();
     }
+
+    @Test
+    void sinParametrosNiBarraFinalTambienFunciona() {
+        assertThat(DireccionBaseDatos.convertir("postgresql://u:p@servidor/").url()).startsWith("jdbc:postgresql://servidor/?");
+        assertThat(DireccionBaseDatos.convertir("postgresql://u:p@servidor/base").url())
+                .isEqualTo("jdbc:postgresql://servidor/base?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory");
+    }
+
+    @Test
+    void unaVariableEnBlancoSeIgnora() {
+        MockEnvironment entorno = new MockEnvironment().withProperty("DATABASE_URL", "  ");
+
+        new BaseDatosDesdeVariable().postProcessEnvironment(entorno, new SpringApplication());
+
+        assertThat(entorno.getProperty("spring.datasource.url")).isNull();
+    }
 }
