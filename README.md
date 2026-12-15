@@ -8,7 +8,7 @@ Un bot de Telegram que dice cuánto está el dólar en Colombia (la **TRM**) y a
 
 Los datos salen de la API pública de [datos.gov.co](https://www.datos.gov.co/resource/32sa-8pi3.json), donde la Superintendencia Financiera publica la TRM de cada día. Es gratis y no pide llave.
 
-> **Terminado y en línea:** escríbele a [@VisagTrmBot](https://t.me/VisagTrmBot) en Telegram. Cada mañana revisa la TRM y avisa a quien tenga una alerta que se cumpla. Está también en [mi portafolio](https://stiven-triana-dev.github.io/).
+> **Terminado y en línea:** escríbele a [@VisagTrmBot](https://t.me/VisagTrmBot) en Telegram. Dos veces al día revisa la TRM y avisa a quien tenga una alerta que se cumpla. Está también en [mi portafolio](https://stiven-triana-dev.github.io/).
 
 ## Pruébalo
 
@@ -31,7 +31,7 @@ Funciona en el plan gratis de Render: si nadie le ha escrito en un rato, el bot 
 
 Acepta los valores como se escriben en Colombia (`3500`, `3.500` o `3500,50`) y responde igual: «Dólar hoy (TRM): $3.507,07».
 
-Cada día hábil, `POST /tareas/revisar` busca la TRM nueva y avisa a quien tenga una alerta que se cumpla. En la etapa 4, GitHub Actions la llamará a diario.
+Dos veces al día, GitHub Actions llama a `POST /tareas/revisar`, que busca la TRM nueva y avisa a quien tenga una alerta que se cumpla.
 
 ## Etapas
 
@@ -53,7 +53,7 @@ flowchart LR
     S -->|una transacción:<br/>mensaje + cambios| DB[("PostgreSQL<br/>usuarios, alertas, trm,<br/>avisos, mensajes")]
     S --> C["TrmEnCache → ClienteTrm"]
     C --> D[("datos.gov.co")]
-    GH["GitHub Actions<br/>cada día hábil"] -->|POST /tareas/revisar| RV["RevisorAlertas"]
+    GH["GitHub Actions<br/>dos veces al día"] -->|POST /tareas/revisar| RV["RevisorAlertas"]
     RV -->|avisos PENDIENTE| DB
     W -->|respuesta| Q[["RabbitMQ<br/>visagtrm.mensajes"]]
     RV -->|aviso| Q
@@ -122,7 +122,7 @@ flowchart LR
 | PostgreSQL | Neon | Ohio (us-east-2) |
 | Redis | Upstash | Ohio (us-east-2) |
 | Cola de mensajes | CloudAMQP, plan «Loyal Lemming» con **LavinMQ** | Ohio (us-east-2) |
-| Revisión diaria (8:05 a. m. de Colombia) | GitHub Actions | — |
+| Revisión de alertas (7:17 a. m. y 1:17 p. m. de Colombia) | GitHub Actions | — |
 
 - **Las claves viven solo en Render y en los secretos de GitHub**, nunca en el código. Pegué la dirección de Neon tal cual: el bot la convierte sola a JDBC con conexión segura verificada (`verify-full`).
 - **El bot se registra solo en Telegram al arrancar:** le dice a Telegram su dirección, el secreto del webhook y el menú de comandos.
@@ -200,6 +200,7 @@ Queda en `http://localhost:8080/api/estado`. Para que el webhook acepte mensajes
 13. **Con mensajes asíncronos, las pruebas también esperan.** Antes la respuesta salía antes de que el webhook terminara; ahora sale después, por la cola. Las pruebas esperan con Awaitility a que llegue, y para decir «llegó solo una» esperan además un momento para ver que no llegue otra.
 14. **Publicar también es parte del diseño.** Pensé desde el código qué tenía que hacer yo a mano: pegar la dirección de Neon tal cual, que el bot se registre solo en Telegram y que Render genere las claves internas. Así, publicar fue pegar 4 valores.
 15. **Lo que se prueba y lo que corre no siempre es igual.** Las pruebas usan RabbitMQ, pero el plan gratis de CloudAMQP ahora es de LavinMQ. Habla el mismo protocolo, así que lo comprobé en vivo con un aviso real antes de darlo por bueno.
+16. **Un horario de GitHub no es una alarma de reloj.** GitHub retrasa o se salta las tareas programadas cuando está ocupado, sobre todo al inicio de cada hora. El 15 de diciembre de 2026 la revisión de las 8:05 no corrió. Ahora corre dos veces al día en minutos poco usados (`:17`); como la revisión nunca repite un aviso, correrla dos veces no hace daño.
 
 ## Problemas que tuve y cómo los resolví
 
@@ -212,6 +213,7 @@ Queda en `http://localhost:8080/api/estado`. Para que el webhook acepte mensajes
 | El secreto que generaba Render no le habría servido a Telegram. | Render genera valores en base64, con `+`, `/` y `=`, y Telegram solo acepta letras, números, `_` y `-` en el secreto del webhook. | El bot le da a Telegram la huella SHA-256 del secreto, en hexadecimal, y compara contra esa misma huella. |
 | Al subir el registro del webhook, el CI frenó el cambio: las ramas cubiertas bajaron a 89 %. | Los casos nuevos (sin token, sin secreto, respuesta vacía de Telegram) no tenían prueba. | Agregué esas pruebas en vez de bajar el mínimo. |
 | El plan gratis de CloudAMQP me dio LavinMQ y no RabbitMQ. | La empresa cambió su plan gratis a su propio servidor de colas. | LavinMQ habla AMQP 0-9-1 como RabbitMQ: el código no cambió. Lo verifiqué en vivo con un aviso real. |
+| La revisión diaria del 15 de diciembre de 2026 no corrió. | GitHub no garantiza los horarios programados: los retrasa o los omite cuando tiene mucha carga, y a veces tarda en tomar un horario nuevo. | Dos horarios al día (7:17 a. m. y 1:17 p. m. de Colombia) en un minuto poco usado. La revisión no repite avisos, así que si corren las dos no pasa nada. |
 | Algunas corridas de GitHub Actions fallaron al descargar dependencias. | Maven Central respondió `429` (demasiadas peticiones). Era un bloqueo pasajero de su lado. | Repetir la corrida. |
 | Mi computador no tiene Docker. | Las pruebas con PostgreSQL, Redis y RabbitMQ reales necesitan Docker. | Las marqué para que se salten sin Docker (`disabledWithoutDocker`). GitHub Actions sí tiene Docker y las corre siempre. |
 
