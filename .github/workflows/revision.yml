@@ -24,8 +24,10 @@ jobs:
             exit 1
           fi
           for intento in 1 2 3 4 5 6; do
-            if curl -fsS -m 120 -X POST -H "X-Clave-Tareas: $CLAVE_TAREAS" "$URL_BOT/tareas/revisar" -o resultado.json; then
-              { echo '### Revisión de alertas'; echo '```json'; cat resultado.json; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            if curl -fsS -m 120 -X POST -H "X-Clave-Tareas: $CLAVE_TAREAS" "$URL_BOT/tareas/revisar" -o resultado.json -w '%{time_total}' > duracion.txt; then
+              { echo '### Revisión de alertas'; echo "Duración de la llamada: $(cat duracion.txt) s"; echo '```json'; cat resultado.json; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              echo "Duración: $(cat duracion.txt) s"
+              cat resultado.json
               exit 0
             fi
             echo "Intento $intento sin respuesta; espero 20 segundos."

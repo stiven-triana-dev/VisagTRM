@@ -39,7 +39,8 @@ public class TareasController {
                     "alertasRevisadas", resultado.alertasRevisadas(),
                     "avisosNuevos", resultado.avisosNuevos(),
                     "avisosReenviados", resultado.avisosReenviados(),
-                    "sinEncolar", resultado.sinEncolar()));
+                    "sinEncolar", resultado.sinEncolar(),
+                    "tiemposMs", resultado.tiemposMs()));
         } catch (TrmNoDisponibleException e) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error", "No se pudo traer la TRM"));
         }

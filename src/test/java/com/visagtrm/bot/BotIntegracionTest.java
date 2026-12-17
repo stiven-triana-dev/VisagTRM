@@ -14,6 +14,7 @@ import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMoc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Duration;
@@ -380,7 +381,10 @@ class BotIntegracionTest {
         escribir(28, "/alerta mayor 3600");
         esperarRespuestas(28, 2);
 
-        revisar().andExpect(status().isOk());
+        revisar().andExpect(status().isOk())
+                .andExpect(jsonPath("$.tiemposMs.trm").isNumber())
+                .andExpect(jsonPath("$.tiemposMs.transaccion").isNumber())
+                .andExpect(jsonPath("$.tiemposMs.total").isNumber());
         revisar().andExpect(status().isOk());
 
         respuestaContiene(28, "Alerta 1: el dólar bajó de $3.500,00. TRM vigente: $3.498,75");
