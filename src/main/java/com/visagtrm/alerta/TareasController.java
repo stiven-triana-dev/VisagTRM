@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.visagtrm.trm.TrmNoDisponibleException;
@@ -27,12 +28,17 @@ public class TareasController {
     }
 
     @PostMapping("/tareas/revisar")
-    public ResponseEntity<Map<String, Object>> revisar(@RequestHeader(name = ENCABEZADO_CLAVE, required = false) String recibida) {
+    public ResponseEntity<Map<String, Object>> revisar(
+            @RequestHeader(name = ENCABEZADO_CLAVE, required = false) String recibida,
+            @RequestParam(name = "detalle", defaultValue = "no") String detalle) {
         if (clave.length == 0 || recibida == null || !MessageDigest.isEqual(clave, recibida.getBytes(StandardCharsets.UTF_8))) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         try {
             RevisorAlertas.Resultado resultado = revisor.revisar();
+            if (!"si".equals(detalle)) {
+                return ResponseEntity.noContent().build();
+            }
             return ResponseEntity.ok(Map.of(
                     "trm", resultado.trm().valor(),
                     "vigenteDesde", resultado.trm().desde().toString(),
@@ -42,6 +48,9 @@ public class TareasController {
                     "sinEncolar", resultado.sinEncolar(),
                     "tiemposMs", resultado.tiemposMs()));
         } catch (TrmNoDisponibleException e) {
+            if (!"si".equals(detalle)) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+            }
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error", "No se pudo traer la TRM"));
         }
     }

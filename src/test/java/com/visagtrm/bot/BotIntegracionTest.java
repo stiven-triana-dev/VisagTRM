@@ -381,11 +381,12 @@ class BotIntegracionTest {
         escribir(28, "/alerta mayor 3600");
         esperarRespuestas(28, 2);
 
-        revisar().andExpect(status().isOk())
+        revisar("si").andExpect(status().isOk())
                 .andExpect(jsonPath("$.tiemposMs.trm").isNumber())
                 .andExpect(jsonPath("$.tiemposMs.transaccion").isNumber())
                 .andExpect(jsonPath("$.tiemposMs.total").isNumber());
-        revisar().andExpect(status().isOk());
+        revisar().andExpect(status().isNoContent())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().string(""));
 
         respuestaContiene(28, "Alerta 1: el dólar bajó de $3.500,00. TRM vigente: $3.498,75");
         esperarRespuestas(28, 3);
@@ -413,14 +414,19 @@ class BotIntegracionTest {
                 SELECT id, :hoy, 29, 'Alerta 1: aviso que no alcanzó a salir', now() - interval '20 minutes' FROM alertas WHERE chat_id = 29
                 """).param("hoy", HOY).update();
 
-        revisar().andExpect(status().isOk());
+        revisar().andExpect(status().isNoContent());
 
         respuestaContiene(29, "aviso que no alcanzó a salir");
         await().atMost(Duration.ofSeconds(5)).until(() -> db.sql("SELECT estado FROM avisos").query(String.class).single(), "ENVIADO"::equals);
     }
 
     private ResultActions revisar() throws Exception {
-        return mvc.perform(MockMvcRequestBuilders.post("/tareas/revisar").header(TareasController.ENCABEZADO_CLAVE, CLAVE_TAREAS));
+        return revisar("no");
+    }
+
+    private ResultActions revisar(String detalle) throws Exception {
+        return mvc.perform(MockMvcRequestBuilders.post("/tareas/revisar").param("detalle", detalle)
+                .header(TareasController.ENCABEZADO_CLAVE, CLAVE_TAREAS));
     }
 
     private static String fila(String valor, LocalDate desde, LocalDate hasta) {
