@@ -31,7 +31,7 @@ Funciona en el plan gratis de Render: si nadie le ha escrito en un rato, el bot 
 
 Acepta los valores como se escriben en Colombia (`3500`, `3.500` o `3500,50`) y responde igual: «Dólar hoy (TRM): $3.507,07».
 
-Dos veces al día, cron-job.org llama a `POST /tareas/revisar`, que busca la TRM nueva y avisa a quien tenga una alerta que se cumpla.
+Dos veces al día, a las 7:17 a. m. y 1:17 p. m., cron-job.org le pide a GitHub Actions que corra la revisión, y GitHub llama a `POST /tareas/revisar`, que busca la TRM nueva y avisa a quien tenga una alerta que se cumpla.
 
 ## Etapas
 
@@ -53,7 +53,8 @@ flowchart LR
     S -->|una transacción:<br/>mensaje + cambios| DB[("PostgreSQL<br/>usuarios, alertas, trm,<br/>avisos, mensajes")]
     S --> C["TrmEnCache → ClienteTrm"]
     C --> D[("datos.gov.co")]
-    GH["cron-job.org<br/>dos veces al día"] -->|POST /tareas/revisar| RV["RevisorAlertas"]
+    CJ["cron-job.org<br/>7:17 y 13:17"] -->|lanza el flujo| GH["GitHub Actions<br/>espera a que despierte"]
+    GH -->|POST /tareas/revisar| RV["RevisorAlertas"]
     RV -->|avisos PENDIENTE| DB
     W -->|respuesta| Q[["RabbitMQ<br/>visagtrm.mensajes"]]
     RV -->|aviso| Q
@@ -122,7 +123,7 @@ flowchart LR
 | PostgreSQL | Neon | Ohio (us-east-2) |
 | Redis | Upstash | Ohio (us-east-2) |
 | Cola de mensajes | CloudAMQP, plan «Loyal Lemming» con **LavinMQ** | Ohio (us-east-2) |
-| Revisión de alertas (7:17 a. m. y 1:17 p. m. de Colombia) | cron-job.org, con GitHub Actions de respaldo | — |
+| Revisión de alertas (7:17 a. m. y 1:17 p. m. de Colombia) | cron-job.org lanza el flujo de GitHub Actions, que llama al bot; el horario propio de GitHub queda de respaldo | — |
 
 - **Las claves viven solo en Render y en los secretos de GitHub**, nunca en el código. Pegué la dirección de Neon tal cual: el bot la convierte sola a JDBC con conexión segura verificada (`verify-full`).
 - **El bot se registra solo en Telegram al arrancar:** le dice a Telegram su dirección, el secreto del webhook y el menú de comandos.
@@ -201,9 +202,9 @@ Queda en `http://localhost:8080/api/estado`. Para que el webhook acepte mensajes
 14. **Publicar también es parte del diseño.** Pensé desde el código qué tenía que hacer yo a mano: pegar la dirección de Neon tal cual, que el bot se registre solo en Telegram y que Render genere las claves internas. Así, publicar fue pegar 4 valores.
 15. **Lo que se prueba y lo que corre no siempre es igual.** Las pruebas usan RabbitMQ, pero el plan gratis de CloudAMQP ahora es de LavinMQ. Habla el mismo protocolo, así que lo comprobé en vivo con un aviso real antes de darlo por bueno.
 16. **Un horario de GitHub no es una alarma de reloj.** GitHub retrasa o se salta las tareas programadas cuando está ocupado. En este repositorio fue peor: GitHub marcaba el horario como activo, pero no lo lanzó ni una vez en dos días (ni a las 8:05 ni en los horarios nuevos). Ahora lo lanza **cron-job.org**, que es gratis y llama a la hora exacta, y GitHub queda de respaldo. Como la revisión nunca repite un aviso, que corran los dos no hace daño.
-17. **Despertar antes de pedir.** cron-job.org espera máximo 30 segundos y el bot dormido tarda unos 43 en arrancar. Por eso hay dos tareas: a las 7:10 una visita `/api/estado` solo para despertarlo, y a las 7:17 otra llama a la revisión, que ya encuentra el bot despierto (medida: 2,1 segundos).
+17. **Dejar que espere quien sabe esperar.** El bot dormido tarda entre 30 y 50 segundos en despertar. cron-job.org espera máximo 30 y, con el bot dormido, Render le respondía al instante con una página de error de 223 KB, más de los 64 KB que cron-job.org acepta: por eso marcaba «salida demasiado grande» y ni siquiera lo despertaba. GitHub Actions sí espera (hasta 2 minutos, con 6 intentos). Ahora cron-job.org solo le pide a GitHub que corra el flujo, a la hora exacta, con un token limitado a ese repositorio y al permiso de Actions; GitHub responde `204` al instante y arranca en segundos.
 18. **Medir antes de arreglar.** Una prueba de la revisión tardó 22 de los 30 segundos que espera cron-job.org e iba a dejar conexiones listas al arrancar. Antes de eso, la revisión empezó a devolver cuántos milisegundos tarda cada parte (`tiemposMs`). Medida igual que la corre cron-job.org, despertando el bot 7 minutos antes, tardó **2,1 segundos** (1,4 en la base, que estaba dormida en Neon), y con el bot caliente **0,36**. El arreglo no hacía falta.
-19. **Un servicio externo puede rechazar una respuesta correcta.** cron-job.org marcaba la revisión como «salida demasiado grande» aunque el JSON pesaba unos 250 caracteres: abortaba antes de leerlo, al parecer porque llegaba por partes (*chunked*), sin tamaño anunciado. La revisión sí se hacía. Ahora responde `204 No Content` por defecto y el JSON solo sale con `?detalle=si`, que es lo que pide GitHub Actions para su resumen.
+19. **Leer el detalle antes de culpar al código.** Primero creí que cron-job.org rechazaba la respuesta del bot y la cambié a `204 No Content` (el JSON con resultados sale ahora solo con `?detalle=si`). Siguió fallando. Al probar la misma tarea con el bot despierto y con él dormido, se vio que solo fallaba dormido: el problema era la página de Render, no la respuesta del bot.
 
 ## Problemas que tuve y cómo los resolví
 
@@ -217,8 +218,7 @@ Queda en `http://localhost:8080/api/estado`. Para que el webhook acepte mensajes
 | Al subir el registro del webhook, el CI frenó el cambio: las ramas cubiertas bajaron a 89 %. | Los casos nuevos (sin token, sin secreto, respuesta vacía de Telegram) no tenían prueba. | Agregué esas pruebas en vez de bajar el mínimo. |
 | El plan gratis de CloudAMQP me dio LavinMQ y no RabbitMQ. | La empresa cambió su plan gratis a su propio servidor de colas. | LavinMQ habla AMQP 0-9-1 como RabbitMQ: el código no cambió. Lo verifiqué en vivo con un aviso real. |
 | La revisión programada nunca corrió sola (15 y 16 de diciembre de 2026). | GitHub marcaba el horario como activo, pero no lo lanzó ni una vez, ni a las 8:05 ni a las 7:17 y 1:17. GitHub no garantiza los horarios programados. | cron-job.org lanza la revisión a las 7:17 y 1:17 con `POST` y la clave en el encabezado `X-Clave-Tareas`, y otra tarea despierta el bot 7 minutos antes, porque cron-job.org solo espera 30 segundos. GitHub Actions queda de respaldo. |
-| cron-job.org marcaba cada revisión como «Fallido (salida demasiado grande)» (17 y 18 de diciembre de 2026). | En las ejecuciones reales cron-job.org abortaba la respuesta antes de recibirla, aunque era un JSON pequeño; la prueba manual sí pasaba. La revisión se hacía igual (2,5 s, como en la medición). | `POST /tareas/revisar` responde `204 No Content` sin cuerpo; el JSON con resultados y tiempos solo sale con `?detalle=si`. |
-| La tarea que despierta el bot sale fallida en cron-job.org. | El bot dormido tarda unos 31 segundos en responder y cron-job.org espera 30; además, cron-job.org apaga sola una tarea que falla muchas veces seguidas. | La tarea despierta el bot dos veces, a las 7:05 y a las 7:10: la primera lo despierta (y sale fallida) y la segunda responde bien, así nunca hay dos fallos seguidos. |
+| cron-job.org marcaba cada revisión y cada intento de despertar como «Fallido (salida demasiado grande)» (17 al 19 de diciembre de 2026). | Con el bot dormido, Render le respondía a cron-job.org al instante con una página de error de 223 KB, y cron-job.org solo lee 64 KB; con el bot despierto, las mismas tareas salían bien. | cron-job.org lanza el flujo de GitHub Actions por su API (`workflow_dispatch`) y GitHub, que sí espera a que el bot despierte, hace la llamada. Ya no hace falta la tarea de despertar. |
 | Algunas corridas de GitHub Actions fallaron al descargar dependencias. | Maven Central respondió `429` (demasiadas peticiones). Era un bloqueo pasajero de su lado. | Repetir la corrida. |
 | Mi computador no tiene Docker. | Las pruebas con PostgreSQL, Redis y RabbitMQ reales necesitan Docker. | Las marqué para que se salten sin Docker (`disabledWithoutDocker`). GitHub Actions sí tiene Docker y las corre siempre. |
 
