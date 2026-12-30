@@ -83,6 +83,27 @@ class TrmEnCacheTest {
     }
 
     @Test
+    void actualizarConsultaLaApiAunqueHayaCacheYGuardaLasCuarenta() {
+        when(valores.get(TrmEnCache.CLAVE)).thenReturn("2026-12-10|2026-12-10|3486.37");
+        when(cliente.ultimas(anyInt())).thenReturn(DE_LA_API);
+
+        assertThat(cache.actualizar(2)).containsExactlyElementsOf(DE_LA_API.subList(0, 2));
+        verify(cliente).ultimas(TrmEnCache.GUARDADAS);
+        verify(valores).set(eq(TrmEnCache.CLAVE),
+                eq("2026-12-12|2026-12-14|3507.07;2026-12-11|2026-12-11|3530.93;2026-12-10|2026-12-10|3486.37"),
+                eq(Duration.ofMinutes(30)));
+    }
+
+    @Test
+    void siRedisSeCaeActualizarDevuelveLoDeLaApi() {
+        org.mockito.Mockito.doThrow(new RedisConnectionFailureException("caído"))
+                .when(valores).set(anyString(), anyString(), any(Duration.class));
+        when(cliente.ultimas(anyInt())).thenReturn(DE_LA_API);
+
+        assertThat(cache.actualizar(3)).containsExactlyElementsOf(DE_LA_API);
+    }
+
+    @Test
     void siRedisSeCaeElBotSigueConLaApi() {
         when(valores.get(anyString())).thenThrow(new RedisConnectionFailureException("caído"));
         org.mockito.Mockito.doThrow(new RedisConnectionFailureException("caído"))

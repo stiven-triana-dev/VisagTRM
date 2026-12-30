@@ -61,6 +61,7 @@ import com.visagtrm.mensajeria.MensajeSaliente;
 import com.visagtrm.telegram.Actualizacion;
 import com.visagtrm.telegram.SecretoWebhook;
 import com.visagtrm.telegram.WebhookController;
+import com.visagtrm.trm.TrmEnCache;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -393,6 +394,18 @@ class BotIntegracionTest {
         await().atMost(Duration.ofSeconds(5)).until(() -> db.sql("SELECT estado FROM avisos").query(String.class).list(), estados -> estados.equals(List.of("ENVIADO")));
         assertThat(db.sql("SELECT ultimo_valor FROM alertas WHERE chat_id = 28 ORDER BY numero").query(java.math.BigDecimal.class).list())
                 .allSatisfy(valor -> assertThat(valor).isEqualByComparingTo("3498.75"));
+    }
+
+    @Test
+    void laRevisionDejaLaTrmEnCacheParaElBot() throws Exception {
+        externo.stubFor(get(urlPathEqualTo(TRM)).willReturn(okJson(trms(fila("3507.07", HOY, HOY), fila("3530.93", HOY.minusDays(1), HOY.minusDays(1))))));
+
+        revisar().andExpect(status().isNoContent());
+        assertThat(redisTemplate.hasKey(TrmEnCache.CLAVE)).isTrue();
+        escribir(30, "/hoy");
+
+        respuestaContiene(30, "Dólar hoy (TRM): $3.507,07");
+        externo.verify(1, getRequestedFor(urlPathEqualTo(TRM)));
     }
 
     @Test

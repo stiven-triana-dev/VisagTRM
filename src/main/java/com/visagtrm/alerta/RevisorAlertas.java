@@ -19,9 +19,9 @@ import com.visagtrm.bot.Formato;
 import com.visagtrm.bot.RepositorioBot;
 import com.visagtrm.mensajeria.MensajeSaliente;
 import com.visagtrm.mensajeria.Mensajeria;
-import com.visagtrm.trm.ClienteTrm;
 import com.visagtrm.trm.SeleccionTrm;
 import com.visagtrm.trm.Trm;
+import com.visagtrm.trm.TrmEnCache;
 
 @Service
 public class RevisorAlertas {
@@ -32,7 +32,7 @@ public class RevisorAlertas {
 
     private static final Logger log = LoggerFactory.getLogger(RevisorAlertas.class);
 
-    private final ClienteTrm clienteTrm;
+    private final TrmEnCache trmEnCache;
     private final RepositorioBot repositorioBot;
     private final RepositorioAvisos avisos;
     private final Mensajeria mensajeria;
@@ -41,14 +41,14 @@ public class RevisorAlertas {
     private final TransactionTemplate transaccion;
 
     public RevisorAlertas(
-            ClienteTrm clienteTrm,
+            TrmEnCache trmEnCache,
             RepositorioBot repositorioBot,
             RepositorioAvisos avisos,
             Mensajeria mensajeria,
             Clock reloj,
             @Value("${bot.reenviar-pendientes-despues-de}") Duration reenviarDespues,
             PlatformTransactionManager transacciones) {
-        this.clienteTrm = clienteTrm;
+        this.trmEnCache = trmEnCache;
         this.repositorioBot = repositorioBot;
         this.avisos = avisos;
         this.mensajeria = mensajeria;
@@ -63,7 +63,7 @@ public class RevisorAlertas {
         long marca = inicio;
         List<MensajeSaliente> antiguos = avisos.pendientesAntiguos(reenviarDespues);
         marca = anotar(tiempos, "pendientes", marca);
-        List<Trm> trms = SeleccionTrm.hastaHoy(clienteTrm.ultimas(3), LocalDate.now(reloj));
+        List<Trm> trms = SeleccionTrm.hastaHoy(trmEnCache.actualizar(3), LocalDate.now(reloj));
         marca = anotar(tiempos, "trm", marca);
         Trm vigente = trms.getFirst();
 

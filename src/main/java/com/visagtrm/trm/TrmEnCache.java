@@ -36,9 +36,19 @@ public class TrmEnCache {
         if (guardadas != null && (guardadas.size() >= cantidad || guardadas.size() < GUARDADAS)) {
             return guardadas.subList(0, Math.min(cantidad, guardadas.size()));
         }
-        List<Trm> nuevas = cliente.ultimas(Math.max(cantidad, GUARDADAS));
-        escribir(nuevas);
+        List<Trm> nuevas = traer(Math.max(cantidad, GUARDADAS));
         return nuevas.subList(0, Math.min(cantidad, nuevas.size()));
+    }
+
+    public List<Trm> actualizar(int cantidad) {
+        List<Trm> nuevas = traer(GUARDADAS);
+        return nuevas.subList(0, Math.min(cantidad, nuevas.size()));
+    }
+
+    private List<Trm> traer(int cantidad) {
+        List<Trm> nuevas = cliente.ultimas(cantidad);
+        escribir(nuevas);
+        return nuevas;
     }
 
     private List<Trm> leer() {
