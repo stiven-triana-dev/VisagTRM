@@ -26,8 +26,12 @@ class ClienteTelegramTest {
     static WireMockExtension telegram = WireMockExtension.newInstance().options(wireMockConfig().dynamicPort()).build();
 
     private ClienteTelegram cliente(String token) {
+        return cliente(token, Duration.ofSeconds(5));
+    }
+
+    private ClienteTelegram cliente(String token, Duration respuesta) {
         return new ClienteTelegram(
-                ConfiguracionTrm.crearHttp(telegram.baseUrl(), Duration.ofSeconds(1), Duration.ofMillis(500)), token);
+                ConfiguracionTrm.crearHttp(telegram.baseUrl(), Duration.ofSeconds(5), respuesta), token);
     }
 
     @Test
@@ -64,7 +68,7 @@ class ClienteTelegramTest {
     void noSeQuedaEsperandoSiTelegramTarda() {
         telegram.stubFor(post(urlEqualTo(RUTA)).willReturn(okJson("{\"ok\":true}").withFixedDelay(1500)));
 
-        assertThatThrownBy(() -> cliente("TOKEN-DE-PRUEBA").enviar(1L, "hola")).isInstanceOf(TelegramException.class);
+        assertThatThrownBy(() -> cliente("TOKEN-DE-PRUEBA", Duration.ofMillis(500)).enviar(1L, "hola")).isInstanceOf(TelegramException.class);
     }
 
     @Test
